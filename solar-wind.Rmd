@@ -1,0 +1,1374 @@
+---
+jupyter:
+  jupytext:
+    text_representation:
+      extension: .Rmd
+      format_name: rmarkdown
+      format_version: '1.2'
+      jupytext_version: 1.15.2
+  kernelspec:
+    display_name: R
+    language: R
+    name: ir
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+##### Background :
+
+##### REFERENCES :
+
+<https://www.analyticsvidhya.com/blog/2021/06/statistical-tests-to-check-stationarity-in-time-series-part-1/>
+<https://projects.itrcweb.org/gsmc-1/Content/GW%20Stats/5%20Methods%20in%20indiv%20Topics/5%205%20Trend%20Tests.html>
+<https://cran.r-project.org/web/packages/funtimes/vignettes/trendtests.html>
+<https://www.baeldung.com/cs/acf-pacf-plots-arma-modeling>
+<https://small-s.science/2019/08/introduction-to-linear-trend-analysis/>
+<https://projects.itrcweb.org/gsmc-1/Content/GW%20Stats/5%20Methods%20in%20indiv%20Topics/5%205%20Trend%20Tests.htm>
+<https://cran.r-project.org/web/packages/funtimes/vignettes/trendtests.html>
+<https://www.google.com/search?q=interpretation+of+acf+plot&rlz=1C1VDKB_enDZ1013DZ1013&oq=interpretation+of+acf+plot&gs_lcrp=EgZjaHJvbWUyBggAEEUYOdIBCDUyNDNqMGo5qAIAsAIA&sourceid=chrome&ie=UTF-8>
+<https://support.minitab.com/en-us/minitab/21/help-and-how-to/statistical-modeling/time-series/how-to/augmented-dickey-fuller-test/interpret-the-results/all-statistics-and-graphs/>
+<https://www.analyticsvidhya.com/blog/2021/10/a-comprehensive-guide-to-time-series-analysis/>
+<https://statistics.laerd.com/stata-tutorials/one-way-anova-using-stata.php>
+<https://www.youtube.com/watch?v=l86wEhUzkY4>
+<https://media3.bournemouth.ac.uk/spss/focus_pages/focus_13a.htm>
+<https://www.youtube.com/watch?v=2moNzzkkZwU>
+
+#### EDA
+
+```{r}
+options(repr.plot.width=16, repr.plot.height=14)
+```
+
+```{r}
+dt <- read.csv("solar_wind.csv",header = TRUE)
+```
+
+```{r}
+head(dt)
+```
+
+```{r}
+column_names <- colnames(dt)
+column_names
+```
+
+```{r}
+dt <- dt[c('period','timedelta','bx_gse','by_gse','bz_gse','theta_gse','phi_gse','density','speed','temperature')]
+```
+
+```{r}
+time <- sapply(strsplit(dt$timedelta, " "), tail, n=1)
+```
+
+```{r}
+timedelta_components <- strsplit(time, ":")
+hours <- sapply(timedelta_components, function(x) as.numeric(x[1]))
+minutes <- sapply(timedelta_components, function(x) as.numeric(x[2]))
+seconds <- sapply(timedelta_components, function(x) as.numeric(x[3]))
+```
+
+```{r}
+days <- as.numeric(sapply(strsplit(dt$timedelta, " "), head, n=1))
+```
+
+```{r}
+total_seconds <- days * 24 * 60 * 60 + hours * 60 * 60 + minutes * 60 + seconds
+```
+
+```{r}
+#data started getting collected from 2016
+base_date <- as.POSIXct("2016-01-01 00:00:00")
+dt$date <- base_date + as.difftime(total_seconds, units = "secs")
+head(dt)
+```
+
+```{r}
+tail(dt)
+```
+
+```{r}
+dim(dt)
+```
+
+```{r}
+library(dplyr)
+```
+
+```{r}
+dt <- mutate_at(dt, vars(-date), ~ifelse(is.na(.), mean(., na.rm = TRUE), .))
+```
+
+```{r}
+dt <- dt[, !names(dt) %in% c('timedelta')]
+```
+
+```{r}
+head(dt)
+```
+
+
+```{r}
+#let the first 2 batches be for testing - each batch is from a diffrent time.
+dt_batch_1 <- dt[dt$period == 'train_c', ]
+dt_batch_3 <- dt[dt$period == 'train_a', ]
+dt_batch_2 <- dt[dt$period == 'train_b', ]
+```
+
+```{r}
+### aggregating and taking the mean
+dt_batch_1$date <- format(dt_batch_1$date, '%Y-%m-%d')
+dt_batch_1$date <- as.POSIXct(dt_batch_1$date)
+dt_batch_1 <- dt_batch_1[, !names(dt_batch_1) %in% c('period')]
+dt_batch_1 <- aggregate(. ~ date, data = dt_batch_1, FUN = mean)
+```
+
+```{r}
+tail(dt_batch_1)
+```
+
+
+
+
+```{r}
+dt_batch_1$group <-  as.integer(seq(dim(dt_batch_1)[1]) %/% 27)
+tail(dt_batch_1)
+```
+
+```{r}
+dt_batch_1 <- aggregate(. ~ group, data = dt_batch_1, FUN = mean)
+```
+
+The sun takes approximately 27 days to rotate around itself, so we are going to aggregate our data for each 27 day.
+
+```{r}
+dt_batch_2$date <- format(dt_batch_2$date, '%Y-%m-%d')
+dt_batch_2$date <- as.POSIXct(dt_batch_2$date)
+dt_batch_2 <- dt_batch_2[, !names(dt_batch_2) %in% c('period')]
+dt_batch_2 <- aggregate(. ~ date, data = dt_batch_2, FUN = mean)
+dt_batch_2$group <- as.integer(seq(dim(dt_batch_2)[1]) %/% 27)
+dt_batch_2 <- aggregate(. ~ group, data = dt_batch_2, FUN = mean)
+```
+
+
+
+```{r}
+dt_batch_3$date <- format(dt_batch_3$date, '%Y-%m-%d')
+dt_batch_3$date <- as.POSIXct(dt_batch_3$date)
+dt_batch_3 <- dt_batch_3[, !names(dt_batch_3) %in% c('period')]
+dt_batch_3 <- aggregate(. ~ date, data = dt_batch_3, FUN = mean)
+dt_batch_3$group <-  as.integer(seq(dim(dt_batch_3)[1]) %/% 27)
+dt_batch_3 <- aggregate(. ~ group, data = dt_batch_3, FUN = mean)
+```
+
+```{r}
+dt_batch_2 <- dt_batch_2[, !names(dt_batch_2) %in% c('group')]
+dt_batch_3 <- dt_batch_3[, !names(dt_batch_3) %in% c('group')]
+```
+
+
+```{r}
+dt_batch_1 <- dt_batch_1[, !names(dt_batch_1) %in% c('group')]
+```
+
+
+```{r}
+head(dt_batch_1)
+```
+
+```{r}
+tail(dt_batch_1)
+```
+
+```{r}
+dim(dt_batch_1)
+```
+
+
+```{r}
+print(summary(dt_batch_1))
+```
+
+```{r}
+# Create a boxplot of the time series data
+par(mfrow=c(2, 3)) 
+boxplot(y = dt_batch_1$date, x = dt_batch_1$bx_gse,ylab = "Bx",xlab = "date", main = "Bx BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$by_gse,ylab = "By",xlab = "date", main = "By BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$bz_gse,ylab = "Bz",xlab = "date", main = "Bz BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$theta_gse,ylab = "Theta",xlab = "date", main = "θ GSE BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$phi_gse,ylab = "Phi",xlab = "date", main = "ϕ GSE BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$density,ylab = "Density",xlab = "date", main = "Density BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$speed,ylab = "Speed",xlab = "date", main = "Speed BoxPlot", type = "l")
+boxplot(y = dt_batch_1$date, x = dt_batch_1$temperature,ylab = "Temperature",xlab = "date", main = "Temperature BoxPlot", type = "l")
+par(mfrow=c(1, 1))
+```
+
+removing outliers.
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        quartiles <- quantile(dt_batch_1[[col]], probs=c(.25, .75), na.rm = TRUE)  # na.rm = TRUE to handle missing values
+        IQR <- IQR(dt_batch_1[[col]], na.rm = TRUE)  
+        Lower <- quartiles[1] - 1.5*IQR
+        Upper <- quartiles[2] + 1.5*IQR 
+        dt_batch_1 <- subset(dt_batch_1, dt_batch_1[[col]] > Lower & dt_batch_1[[col]] < Upper)
+    }
+}
+
+
+
+
+```{r}
+par(mfrow=c(3, 2)) 
+plot(x = dt_batch_1$date, y = dt_batch_1$bx_gse,ylab = "Bx",xlab = "date", main = "Bx Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$by_gse,ylab = "By",xlab = "date", main = "By Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$bz_gse,ylab = "Bz",xlab = "date", main = "Bz Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$theta_gse,ylab = "Theta",xlab = "date", main = "θ GSE Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$phi_gse,ylab = "Phi",xlab = "date", main = "ϕ GSE Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$density,ylab = "Density",xlab = "date", main = "Density Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$speed,ylab = "Speed",xlab = "date", main = "Speed Graph", type = "l")
+plot(x = dt_batch_1$date, y = dt_batch_1$temperature,ylab = "Temperature",xlab = "date", main = "Temperature Graph", type = "l")
+par(mfrow=c(1, 1))
+```
+
+We cannot see any seasonality apparent from the graphs, however some
+graphs show signs of a **cyclic pattern** - *A cyclic pattern exists
+when data exhibit rises and falls that are not of fixed period i.e the
+same frequency* -.
+
+```{r}
+#test for stationarity
+```
+
+## Stationarity Investigation
+
+<!-- #region -->
+
+#### Augmented Dickey-Fuller Test
+
+The ADF test belongs to a category of tests called 'Unit Root Test',
+which is the proper method for testing the stationarity of a time
+series.
+
+##### Unit Root:
+
+```         
+is a characteristic of a time series that makes it non-stationary. Technically speaking, a unit root is said to exist in a time series of the value of alpha = 1 in the below equation.
+```
+
+![equation_1.png](attachment:0e486f63-17e9-4e23-bde7-124cf8f70354.png)
+
+where, Yt is the value of the time series at time 't' and Xe is an
+exogenous variable (a separate explanatory variable, which is also a
+time series). The presence of a unit root means the time series is
+non-stationary. Besides, the number of unit roots contained in the
+series corresponds to the number of differencing operations required to
+make the series stationary.
+
+##### Dickey-Fuller Test:
+
+```         
+A Dickey-Fuller test is a unit root test that tests the null hypothesis that α=1 in the following model equation. alpha is the coefficient of the first lag on Y.
+```
+
+![equation_2.png](attachment:3daac493-9db8-45a0-a0f5-edf47da85d99.png)
+
+-   y(t-1) = lag 1 of time series
+-   delta Y(t-1) = first difference of the series at time (t-1)
+
+Fundamentally, it has a similar null hypothesis as the unit root test.
+That is, the coefficient of Y(t-1) is 1, implying the presence of a unit
+root. If not rejected, the series is taken to be non-stationary.
+
+The ADF test expands the Dickey-Fuller test equation to include high
+order regressive process in the model.
+![equation_3.png](attachment:3b3d3521-872b-4d93-acf6-a1d0250f7bd2.png)
+
+We have only added more differencing terms, while the rest of the
+equation remains the same. This adds more thoroughness to the test.
+
+The null hypothesis however is still the same as the Dickey Fuller test.
+
+A key point to remember here is: Since the null hypothesis assumes the
+presence of unit root, that is α=1, the p-value obtained should be less
+than the significance level (say 0.05) in order to reject the null
+hypothesis. Thereby, inferring that the series is stationary.
+
+##### H0 : The series is non stationary
+
+##### H1 : The series is stationary
+
+<!-- #endregion -->
+
+```{r}
+library(tseries)
+```
+
+```{r}
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        cat('--->TEST FOR ', col, '\n')
+        print(adf.test(dt_batch_1[[col]]))
+        if(adf.test(dt_batch_1[[col]])$p.value < 0.05){
+            cat("Stationary\n")
+        }
+        cat('#######################################\n\n')
+    }
+}
+```
+
+##### From the test above we can say that the attributes are stationary.
+
+```{r}
+par(mfrow=c(3, 3)) 
+difference = diff(x=dt_batch_1$bx_gse,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Bx",main = "Bx Graph", type = "l")
+difference = diff(x=dt_batch_1$by_gse,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "By",main = "By Graph", type = "l")
+difference = diff(x=dt_batch_1$bz_gse,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Bz", main = "Bz Graph", type = "l")
+difference = diff(x=dt_batch_1$theta_gse,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Theta", main = "θ GSE Graph", type = "l")
+difference = diff(x=dt_batch_1$phi_gse,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Phi", main = "ϕ GSE Graph", type = "l")
+difference = diff(x=dt_batch_1$density,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Density",main = "Density Graph", type = "l")
+difference = diff(x=dt_batch_1$speed,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Speed", main = "Speed Graph", type = "l")
+difference = diff(x=dt_batch_1$temperature,lag=4)
+plot(x = seq_along(difference), y = difference,ylab = "Temperature", main = "Temperature Graph", type = "l")
+```
+
+<!-- #region -->
+
+#### The KPSS test
+
+##### H0: Series is trend stationary or series has no unit root.
+
+##### HA: Series is non-stationary, or series has a unit root.
+
+*Note: The hypothesis is reversed in the KPSS test compared to ADF
+Test.*
+
+If the Test Statistic \< Critical Value and p-value \> confidence --
+Fail to Reject Null Hypothesis(HO), i.e., time series does not have a
+unit root, meaning it is trend stationary.
+
+###### ADF vs KPSS :
+
+```         
+ADF finds a unit root; but KPSS finds if the series is stationary around a deterministic trend. Then, the series is trend-stationary, and it needs to be detrended.
+```
+
+<!-- #endregion -->
+
+```{r}
+library(urca)
+```
+
+```{r}
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        cat('---> TEST FOR ', col , '\n')
+        print(kpss.test(dt_batch_1[[col]]))
+        print(summary(ur.kpss(dt_batch_1[[col]])))
+        if(kpss.test(dt_batch_1[[col]])$p.value > 0.05){
+            cat("Stationary\n")
+        }else{
+            cat("Not Stationary\n")
+        }
+        cat('#######################################\n\n')
+    }
+}
+```
+
+The test statistic value of all the previous attributes is less then the
+critical value for (10%, 5%, 2.5% and 1%) meaning that the data is
+indeed stationary but with a trend.
+
+<i>RESULTS INTERPRETATION: we have four cases as listed bellow. 1. Both
+tests conclude that the given series is stationary -- The series is
+stationary 2. Both tests conclude that the given series is
+non-stationary -- The series is non-stationary 3. ADF concludes
+non-stationary, and KPSS concludes stationary -- The series is trend
+stationary. To make the series strictly stationary, the trend needs to
+be removed in this case. Then the detrended series is checked for
+stationarity. 4. ADF concludes stationary, and KPSS concludes
+non-stationary -- The series is difference stationary. Differencing is
+to be used to make series stationary. Then the differenced series is
+checked for stationarity.</i>
+
+<p style="font-size:16px">
+
+As a result ADF concluded stationarity for all attributes, while KPSS
+suggests that all of some of exhibit stationarity, while other do not,
+so we conclude that our data is :
+
+```         
+- Difference stationary
+```
+
+</p>
+
+```{r}
+#test for trend
+```
+
+<!-- #region -->
+
+## Trend Investigation
+
+There are two types of trends :
+
+```         
+- Deterministic Trends: These are trends that consistently increase or decrease.
+- Stochastic Trends: These are trends that increase and decrease inconsistently.
+```
+
+Moreover :
+
+```         
+- Global Trends: These are trends that apply to the whole time series.
+- Local Trends: These are trends that apply to parts or subsequences of a time series.
+```
+
+let's plot the first and second batch; <!-- #endregion -->
+
+#### Non-Linear trend ? Linear trend ?
+
+from the plots, we can see a small rise (trend), so we fit an linear
+regression model to check this using diffrent polynomial degrees.
+
+```{r}
+par(mfrow=c(3, 3)) 
+
+#estimating B0 and B1
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        Y <- dt_batch_1[[col]]
+        t <- 1:length(Y)
+        t_bar <- mean(t)
+        Y_bar <- mean(Y)
+        
+        B1 <- sum((t - t_bar) * (Y - Y_bar)) / sum((t - t_bar)^2)
+        B0 <- Y_bar - B1 * t_bar
+        
+        cat("For column", col, ":\n")
+        cat("Beta0:", B0, "\n")
+        cat("Beta1:", B1, "\n\n")
+        process = B0 + B1 * t
+        plot(dt_batch_1$date, dt_batch_1[[col]], type = "l", col = "gray", main = col, ylab = col )
+        lines(dt_batch_1$date,process,col="red")
+        legend("topright", legend = c(round(B0,3),round(B1,3)), col = c("green","blue"), lty = 1)
+    }
+}
+
+```
+
+```{r}
+par(mfrow=c(2, 2)) 
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        temp <- dt_batch_1[, c('date', col), drop = FALSE]
+        temp[is.na(temp[[col]]), col] <- mean(temp[[col]], na.rm = TRUE)
+        temp <- temp[complete.cases(temp), ]
+        poly_model_3 <- lm(temp[[col]] ~ poly(temp$date, degree = 3), data = temp) 
+        poly_model_2 <- lm(temp[[col]] ~ poly(temp$date, degree = 2), data = temp) 
+        poly_model_1 <- lm(temp[[col]] ~ temp$date, data =temp)
+        trend_line_3 <- predict(poly_model_3)
+        trend_line_2 <- predict(poly_model_2)
+        trend_line_1 <- predict(poly_model_1)
+        plot(temp$date, temp[[col]], type = "l", col = "gray", main = col, ylab = col )
+        lines(temp$date, trend_line_3, col = "red", lwd = 2)  
+        lines(temp$date, trend_line_2, col = "green", lwd = 2)  
+        lines(temp$date, trend_line_1, col = "blue", lwd = 2)  
+        legend("topright", legend = c("3DG", "2DG" , "1DG" ), col = c("red", "green" , "blue"), lty = 1)
+    }
+}
+
+```
+
+A 1 degree polynomial fits perfectly to our data with no overfitting
+
+#### Using trend {astsa}
+
+The trend function from ASTRA Estimates the trend (polynomial or lowess)
+of a time series and returns a graphic of the series with the trend and
+error bounds superimposed.
+
+```{r}
+library(astsa)
+```
+
+```{r}
+par(mfrow=c(2, 2)) 
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        print(col)
+        trend(dt_batch_1[[col]])
+    }
+}
+
+```
+
+Now that we are certain of a trend existince, we can do a Mann Kendall
+test to estimate its strength.
+
+<!-- #region -->
+
+#### Mann Kendall Trend Test
+
+<https://www.epa.gov/sites/default/files/2016-05/documents/tech_notes_6_dec2013_trend.pdf>
+
+The Mann-Kendall Trend Test analyzes difference in signs between earlier
+and later data points. The idea is that if a trend is present, the sign
+values will tend to increase constantly, or decrease constantly. Every
+value is compared to every value preceding it in the time series, which
+gives a total of n(n -- 1) / 2 pairs of data, where "n" is the number of
+observations in the set. For example, if you have 20 observations, the
+number of pairwise comparisons is: 20(20 -- 1) / 2 = 20(19)/2 = 380/2 =
+190.
+
+##### H0 : The null hypothesis for this test is that there is no monotonic trend in the series.
+
+##### H1 : The alternate hypothesis is that a trend exists. This trend can be positive, negative, or non-null.
+
+<code> sign = function(a,b){ if( (a - b) \> 0 ){ return (1) }else if (
+(a - b) \< 0 ){ return (-1) } return (0) }
+
+mk_test = function(data) { sum \<- 0 for (i in 1:(length(data) - 1)) {
+for (j in (i + 1):length(data)) { sum \<- sum + sign(data[j] , data[i])
+} } tau \<- sum / (length(data) \* (length(data) - 1) / 2) cat('s =',
+sum, "\nτ =", tau) return(list(S = sum, tau = tau)) } </code>
+
+When S is a large positive number, later-measured values tend to be
+larger than earlier values and an upward trend is indicated. When S is a
+large negative number, later values tend to be smaller than earlier
+values and a downward trend is indicated. When the absolute value of S
+is small, no trend is indicated.
+
+<!-- #endregion -->
+
+```{r}
+#install.packages("trend")
+#library(trend)
+library(pcaPP) #fast implementaion; 
+#calculates Kendall's tau rank correlation coefficient in O (n log (n)) rather than O (n^2) as in the current R implementation.
+```
+
+
+```{r}
+par(mfrow=c(3, 3)) 
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        #print(MannKendall(dt[[col]])) #takes n^2 using library(Kendall)
+        cat(col, ":\n", cor.fk(dt_batch_1$date, dt_batch_1[[col]]), '\n\n')
+        trend_model <- lm(dt_batch_1[[col]] ~ dt_batch_1$date, data = dt_batch_1)
+        trend_line <- predict(trend_model)
+        plot(dt_batch_1$date, dt_batch_1[[col]], type = "l", col = "black", main = col, ylab = col )
+        lines(dt_batch_1$date, trend_line, col = "skyblue", lwd = 2)  
+        legend("topright", legend = c(cor.fk(dt_batch_1$date, dt_batch_1[[col]])), col = c("skyblue"), lty = 1)
+        #Sys.sleep(1)
+    }
+}
+
+```
+
+#### Detrending & Differencing with a lag of four
+
+
+```{r}
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+       dt_batch_1[[col]] = detrend(dt_batch_1[[col]] ,order = 1, lowess = FALSE, lowspan = 2/3)
+    }
+}
+```
+
+```{r}
+par(mfrow=c(3, 3)) 
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        trend(dt_batch_1[[col]])
+    }
+}
+
+```
+Running the Test again will yeild <b>stationary</b> for all attributes.
+
+
+```{r}
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        cat('---> TEST FOR ', col , '\n')
+        if(kpss.test(dt_batch_1[[col]])$p.value > 0.05){
+            cat("Stationary\n")
+        }else{
+            cat("Not Stationary\n")
+        }
+        cat('#######################################\n\n')
+    }
+}
+```
+```{r}
+dt_batch_1
+```
+
+<p style="font-size:16px">
+so after detrending it became clear that its is stationary. hence there is no need for deferrencing.
+</p>
+
+```{r}
+par(mfrow=c(3, 3)) 
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        plot(dt_batch_1[[col]],main=col,type="l")
+    }
+}
+
+```
+
+```{r}
+#test for seasonality
+```
+
+## Seasonality Investigation
+
+#### Kruskal Wallis Test :
+
+he Kruskal--Wallis test by ranks, Kruskal--Wallis test, or one-way ANOVA
+on ranks is a non-parametric method for testing whether samples
+originate from the same distribution. It is used for comparing two or
+more independent samples of equal or different sample sizes. By using it
+here, we practically split our data into folds and test it against each
+other.
+
+i.e it can be thinked of the groups as representing different time
+intervals within the series. The test works by comparing the ranks of
+data points across these intervals.
+
+##### if the p-value \< confidence then seasonality exist.
+
+- the KW test does not impose the condition that the data should be normally distributed like One-Way ANOVA -
+althought we can see that some of our data has a strong p-value indicating that its normally distributed.
+
+Kolmogorov-Smirnov test : \##### H0 : data comes from a Normal
+distribution \##### H1 : data does not follow a Normal distribution
+
+```{r}
+n <- dim(dt_batch_1)[1]
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){        
+        sample_norm <- rnorm(n)
+        #result_norm <- ks.test(dt_batch_1[[col]], sample_norm)
+        result_norm <- ks.test(dt_batch_1[[col]], "pnorm", mean = mean(dt_batch_1[[col]]), sd = sd(dt_batch_1[[col]]))
+        print(paste(col , " : Kolmogorov-Smirnov test for rnorm: D =", result_norm$statistic, ", p-value =", result_norm$p.value))
+    }
+}
+
+```
+
+since one of the assumptions is independence, we will use all 3 batches
+that were taken in different times.
+
+```{r}
+#applying same operations on batch 2&3 
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+       dt_batch_2[[col]] = detrend(dt_batch_2[[col]] ,order = 1, lowess = FALSE, lowspan = 2/3)
+       dt_batch_3[[col]] = detrend(dt_batch_3[[col]] ,order = 1, lowess = FALSE, lowspan = 2/3)
+    }
+}
+```
+
+##### from what we ploted before, one may susepect yearly seasonality, so lets devide our data sets into 12 groups and test
+
+```{r}
+library(seastests)
+```
+
+```{r}
+base_date <- as.Date("2016-01-03")  # Define the base date
+dt_batch_1$date <- seq(from = base_date, by = "27 day", length.out = nrow(dt_batch_1))  # Increment the date by 1 month for each row
+tail(dt_batch_1)
+```
+
+```{r}
+dt_batch_2$date <- seq(from = base_date, by = "27 day", length.out = nrow(dt_batch_2))  
+dt_batch_3$date <- seq(from = base_date, by = "27 day", length.out = nrow(dt_batch_3)) 
+```
+
+```{r}
+dt_combined <- rbind(
+  cbind(dt_batch_1, group = "dt_batch_1"),
+  cbind(dt_batch_2, group = "dt_batch_2"),
+  cbind(dt_batch_3, group = "dt_batch_3")
+)
+
+apply_combined_analysis <- function(data) {
+  for (col in colnames(data)) {
+    if (col != 'date' && col != 'group') {
+      print(kruskal.test(data[[col]] ~ data$group))
+      cat("Seasonal: ", isSeasonal(data[[col]], test = "kw", freq = 12), '\n\n\n')
+    }
+  }
+}
+
+apply_combined_analysis(dt_combined)
+```
+
+<!-- #region -->
+
+#### Friedman Test
+
+The Friedman test is a non-parametric statistical test used for
+analyzing repeated measures data and it is considered as a robust
+alternative to repeated measures ANOVA. It tests whether there is a
+difference between three or more dependent samples, however it uses
+ranks rather than the actual measured values.
+
+<img src="http://datatab.net/assets/tutorial/Friedman/Friedman-Test-non-parametric.png"/></img>
+
+again since this is a nonparametric test, it does not require that the
+data distributions are normal. and since it requires the groups to be
+dependent, we are using our main batch to test it on.
+
+##### H0 : there is no significant difference between the dependent groups.
+
+##### H1 : there is a significant difference between the dependent groups.
+
+<!-- #endregion -->
+
+```{r}
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date'){
+        print(fried(dt_batch_1[[col]],freq=12))
+        cat("Seasonal ?:",isSeasonal(dt_batch_1[[col]],test="fried", freq = 12),'\n\n\n')
+    }
+}
+```
+
+It was apparant that our series is not seasonal already since its is
+stationary, but this tests confirmed this furthermore.
+
+```{r}
+#model choice
+```
+
+## Model Training
+
+### choice
+
+#### Univariant .vs. Multivariant
+
+|                                                      |                                                                        |
+|-------------------------------|-----------------------------------------|
+| Univariate time series models                        | Multivariate time series models                                        |
+| Use only one variable                                | Use multiple variables                                                 |
+| Cannot use external data                             | Can use external data                                                  |
+| Based only on relationships between past and present | Based on relationships between past and present, and between variables |
+
+#### One-step forecasts .vs. Multi-step forecasts
+
+```
+
+<table class="c-table">
+
+<thead class="c-table__head">
+
+<tr>
+
+<td class="c-item" style="">
+
+<div class="c-item__inner">
+
+                One-step forecasts
+            </div>
+        </td>
+        <td class="c-item" style="">
+            <div class="c-item__inner">
+                Multi-step forecasts
+            </div>
+        </td>
+    </tr>
+</thead>
+<tbody class="c-table__body">
+    <tr class="c-row">
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>Designed to only forecast 1 step into the future</p>
+            </div>
+        </td>
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>Designed to forecast multiple steps into the future</p>
+            </div>
+        </td>
+    </tr>
+    <tr class="c-row">
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>Can generate multi-step forecasts by windowing over predictions</p>
+            </div>
+        </td>
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>No need to window over predictions</p>
+            </div>
+        </td>
+    </tr>
+    <tr class="c-row">
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>Can be less performant for multi-step forecasts</p>
+            </div>
+        </td>
+        <td class="c-ceil">
+            <div class="c-ceil__inner">
+                <p>More appropriate for multi-step forecasts</p>
+            </div>
+        </td>
+    </tr>
+</t>
+```
+<!-- #region -->
+
+#### AR .vs. MA
+
+The AR model relates the current value of the series to its past values.
+It assumes that past values have a linear relationship with the current
+value. The MA model relates the current value of the series to past
+white noise or error terms.
+
+![image.png](attachment:20e17bd8-0ff7-4dec-87cc-9ed66246fe53.png)
+<!-- #endregion -->
+
+clearly our case falls under the Multivariant label.we will also be
+focusing on Multi-step forecasts since predicting only one value is
+almost useless in this case.
+
+next we will analyse the **ACF** and **PACF**
+
+<!-- #region -->
+
+If you calculate the ACF function of MA(q), it will be 0 after time lag
+= q. The cutting off of ACF(h) after q lags is the MA's signature (q)
+model.
+
+If you calculate the PACF function of AR(p), it will be 0 after time lag
+= p. The cutting off of PACF(h) after p lags is the AR's signature (p)
+model.
+
+<!-- #endregion -->
+
+```{r}
+par(mfrow=c(1,2)) 
+
+for (col in colnames(dt_batch_1)) {
+    if (col != 'date' && col !="period"){
+        plot(acf(dt_batch_1[[col]]), main=col , type='l')
+        plot(pacf(dt_batch_1[[col]]), main=col , type='l')
+    }
+}
+```
+
+
+ (it should be noted that the smaller the order is the less
+complex the model is).
+
+we will use the "marima" library since it supports multivariate variable
+models.
+
+```{r}
+library("marima")
+```
+
+### fitting
+
+```{r}
+example(define.model)
+```
+
+```{r}
+data_subset <- dt_batch_1[, -which(names(dt_batch_1) == "date")]
+```
+
+
+```{r}
+
+Model <- define.model(kvar=length(data_subset), ar=c(1,4,3), ma=c(1,6))
+```
+
+```{r}
+Marima <- marima(data_subset,ar.pattern=Model$ar.pattern, ma.pattern=Model$ma.pattern, Plot="trace")
+```
+
+```{r}
+names(Marima)
+```
+
+```{r}
+print("AR estimated values")
+short.form(Marima$ar.estimates, leading=FALSE) 
+print("MA estimated values")
+short.form(Marima$ma.estimates, leading=FALSE)
+```
+
+```{r}
+# 8 variables
+print("the covariance matrix of the residuals")
+round(Marima$resid.cov, 4) #.cov
+print("the covariance matrix of the original variables")
+round(Marima$data.cov, 4) #.cov
+```
+getting the best estimated q and p 
+
+```{r}
+names(Marima)
+```
+
+### Residual Analysis
+
+#### Shapiro-Walk Test
+
+H0 : The sample has been generated from a normal distribution. 
+H1 : the sample does not follow a normal distribution.
+
+####Runs Test:
+The runs test (Bradley, 1968) can be used to decide if a data set is from a random process.
+
+##### H0 :	the sequence was produced in a random manner
+##### H1 :	the sequence was not produced in a random manner
+
+
+```{r}
+library(lmtest)
+
+for (col1 in colnames(dt_batch_1)) {
+    if (col1 != 'date') {
+        for (col2 in colnames(dt_batch_1)) {
+            if (col2 != 'date' && col2 != col1) {
+                result <- grangertest(formula = as.formula(paste(col1, "~", col2)), data = dt_batch_1)
+                if(result[["Pr(>F)"]][2]<0.05){
+                   cat("Granger's Causality Test between", col1, "and", col2, ":\n")
+                   cat(col2," can predict ", col1,"\n")
+                }
+            }
+        }
+    }
+}
+
+```
+```{r}
+grangertest(formula = temperature ~ speed , data = dt_batch_1)[["Pr(>F)"]][2]
+```
+```{r}
+grangertest(formula = speed ~ density , data = dt_batch_1)[["Pr(>F)"]][2]
+```
+
+
+
+```{r}
+test_2 <- dt_batch_3[, -which(names(dt_batch_3) == "date")]
+test_1 <- dt_batch_2[, -which(names(dt_batch_2) == "date")]
+
+for (col in colnames(test_2)) {
+        quartiles <- quantile(test_1[[col]], probs=c(.25, .75), na.rm = TRUE)  # na.rm = TRUE to handle missing values
+        IQR <- IQR(test_1[[col]], na.rm = TRUE)  
+        Lower <- quartiles[1] - 1.5*IQR
+        Upper <- quartiles[2] + 1.5*IQR 
+        test_1 <- subset(test_1, test_1[[col]] > Lower & test_1[[col]] < Upper)
+}
+
+test_1 = test_1[,6:8]
+```
+
+```{r}
+var_select$selection[[1]]
+```
+
+
+```{r}
+# Load the MTS package
+library(MTS)
+library(vars)
+
+# Assuming your multivariate time series data is stored in a matrix or data frame called 'data_subset'
+# data_subset should have dimensions (nobs x nvars), where nobs is the number of observations and nvars is the number of variables
+
+maxlag <- 30 # Maximum lag order to consider
+
+# Select VAR order (p)
+var_select <- VARselect(data_subset, lag.max = maxlag, type = "both")
+best_var_lag <- var_select$selection
+
+best_var_lag
+```
+
+```{r}
+test_1
+```
+
+
+```{r}
+par(mfrow=c(2, 4)) 
+library(TSA)
+
+
+data_subset <- dt_batch_1[, which(names(dt_batch_1) == "speed"|names(dt_batch_1) == "temperature"|names(dt_batch_1) == "density")]
+
+Model <- define.model(kvar=3, ar=1,ma=3,indep=c(3))
+
+Marima <- marima(data_subset,ar.pattern=Model$ar.pattern, ma.pattern=Model$ma.pattern, Plot="trace")
+
+for( i in 1:3){
+        cat("###################",colnames(data_subset)[i],"###################")
+        residuals_std<- na.omit(Marima$residuals[i,])
+        residuals_std <- residuals_std / sd(residuals_std)
+        plot(residuals_std,ylab="residuals",type="l",main= colnames(data_subset)[i] )  
+        hist(residuals_std,main="Hist of residuals",xlab="Std.residuals") #breaks 
+        qqnorm(residuals_std,main="QQ plot of residuals")
+        qqline(residuals_std)
+        acf(residuals_std)
+        shpr <- shapiro.test(residuals_std)
+        print(shpr)
+        cat("Runs's test ",runs(residuals_std)$pvalue,"\n")
+        result_norm <- ks.test(na.omit(Marima$residuals[i,]), "pnorm", mean = mean(na.omit(Marima$residuals[i,])), sd = sd(na.omit(Marima$residuals[i,])))
+        print(paste(colnames(data_subset)[i] , " : Kolmogorov-Smirnov test for rnorm: D =", result_norm$statistic, ", p-value =", result_norm$p.value))
+        cat( "Residuals of variable ",i, " are : ",ifelse(shpr$p>=0.05, "Normal", "Not-Normal") , "\n")
+}
+
+par(mfrow=c(2, 2)) 
+pred_1 <- arma.forecast(series = t(data_subset) ,marima=Marima, nstart=81, nstep=10,check=FALSE)
+
+for (i in 1:3) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(data_subset)[i], xlab = "date", main = paste(colnames(data_subset)[i], "Graph"), type = "l",col ="blue")
+  lines(data_subset[,i],co="black")
+}
+
+par(mfrow=c(2, 2)) 
+pred_1 <- arma.forecast(series = t(test_1) ,marima=Marima, nstart=52, nstep=10,check=FALSE)
+
+for (i in 1:3) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(test_1)[i], xlab = "date", main = paste(colnames(test_1)[i], "Graph"), type = "l",col ="blue")
+  lines(test_1[,i],co="black")
+}
+
+
+
+```
+```{r}
+dim(data_subset)
+```
+
+```{r}
+par(mfrow=c(2, 4)) 
+library(TSA)
+
+test_1 <- dt_batch_2[, -which(names(dt_batch_2) == "date")]
+
+for (col in colnames(test_2)) {
+        quartiles <- quantile(test_1[[col]], probs=c(.25, .75), na.rm = TRUE)  # na.rm = TRUE to handle missing values
+        IQR <- IQR(test_1[[col]], na.rm = TRUE)  
+        Lower <- quartiles[1] - 1.5*IQR
+        Upper <- quartiles[2] + 1.5*IQR 
+        test_1 <- subset(test_1, test_1[[col]] > Lower & test_1[[col]] < Upper)
+}
+
+
+test_1 = test_1[,1:5]
+
+
+data_subset <- dt_batch_1[, -which(names(dt_batch_1) == "date"|names(dt_batch_1) == "speed"|names(dt_batch_1) == "temperature"|names(dt_batch_1) == "density")]
+
+```
+
+
+```{r}
+for (col1 in colnames(dt_batch_1)) {
+    if (col1 != 'date') {
+        for (col2 in colnames(dt_batch_1)) {
+            if (col2 != 'date' && col2 != col1) {
+                result <- grangertest(formula = as.formula(paste(col1, "~", col2)), data = dt_batch_1)
+                if(result[["Pr(>F)"]][2]<0.05){
+                   cat("Granger's Causality Test between", col1, "and", col2, ":\n")
+                   cat(col2," can predict ", col1,"\n")
+                }
+            }
+        }
+    }
+}
+```
+```{r}
+data_subset
+```
+
+```{r}
+data_subset <- dt_batch_1[, -which(names(dt_batch_1) == "date"|names(dt_batch_1) == "speed"|names(dt_batch_1) == "temperature"|names(dt_batch_1) == "density")]
+data_subset
+```
+```{r}
+# Load required library
+library(vars)
+
+# Simulate a multivariate time series with 2 variables
+set.seed(123)
+n <- 100
+ts_data <-data_subset
+
+# Fit VAR models with different orders
+max_order <- 20  # Maximum order to consider
+best_aic <- Inf
+best_order <- c(0, 0)
+for (p in 1:max_order) {
+  # Fit VAR model
+  var_model <- VAR(ts_data, p = p)
+  
+  # Calculate AIC
+  aic <- var_model$aic
+  
+  cat("jjiij")
+  if (aic < best_aic) {
+    best_aic <- aic
+    best_order <- c(p)
+  }
+}
+```
+
+```{r}
+
+# Print the best model's AIC and order
+cat("Best AIC:", best_aic, "\n")
+cat("Best Order:", best_order, "\n")
+
+```
+
+
+```{r}
+par(mfrow=c(1,2)) 
+
+for (col in colnames(data_subset)) {
+    if (col != 'date' && col !="period"){
+        plot(acf(data_subset[[col]]), main=col , type='l')
+        plot(pacf(data_subset[[col]]), main=col , type='l')
+    }
+}
+```
+
+
+```{r}
+par(mfrow=c(2, 4)) 
+
+#Model <- define.model(kvar=5, ar=c(0:15),ma=c(0:15),indep=c(1,2,3,4,5))
+Model <- define.model(kvar=5, ar=6,ma=1,indep=c(3,5))
+Marima <- marima(data_subset,ar.pattern=Model$ar.pattern, ma.pattern=Model$ma.pattern, Plot="trace")
+
+for( i in 1:5){
+        cat("###################",colnames(data_subset)[i],"###################")
+        residuals_std<- na.omit(Marima$residuals[i,])
+        residuals_std <- residuals_std / sd(residuals_std)
+        plot(residuals_std,ylab="residuals",type="l",main= colnames(data_subset)[i] )  
+        hist(residuals_std,main="Hist of residuals",xlab="Std.residuals") #breaks 
+        qqnorm(residuals_std,main="QQ plot of residuals")
+        qqline(residuals_std)
+        acf(residuals_std)
+        shpr <- shapiro.test(residuals_std)
+        print(shpr)
+        cat("Runs's test ",runs(residuals_std)$pvalue,"\n")
+        result_norm <- ks.test(na.omit(Marima$residuals[i,]), "pnorm", mean = mean(na.omit(Marima$residuals[i,])), sd = sd(na.omit(Marima$residuals[i,])))
+        print(paste(colnames(data_subset)[i] , " : Kolmogorov-Smirnov test for rnorm: D =", result_norm$statistic, ", p-value =", result_norm$p.value))
+        cat( "Residuals of variable ",i, " are : ",ifelse(shpr$p>=0.05, "Normal", "Not-Normal") , "\n")
+}
+
+```
+
+```{r}
+
+par(mfrow=c(2, 3)) 
+pred_1 <- arma.forecast(series = t(data_subset) ,marima=Marima, nstart=81, nstep=10,check=FALSE)
+
+for (i in 1:5) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(data_subset)[i], xlab = "date", main = paste(colnames(data_subset)[i], "Graph"), type = "l",col ="blue")
+  lines(data_subset[,i],co="black")
+}
+```
+
+
+```{r}
+pred_1 <- arma.forecast(series = t(test_1) ,marima=Marima, nstart=52, nstep=10,check=FALSE)
+
+par(mfrow=c(2, 3)) 
+for (i in 1:5) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(test_1)[i], xlab = "date", main = paste(colnames(test_1)[i], "Graph"), type = "l",col ="blue")
+  lines(test_1[,i],co="black")
+}
+```
+
+
+So from the tests, the qq plots and the histograms we can see that the residuals are a white noise. 
+
+```{r}
+dim(data_subset)
+```
+
+
+```{r}
+par(mfrow=c(2, 4)) 
+
+r_squared <- function(y_true,y_pred){
+  ssr <- sum((y_true - y_pred) ^ 2)  
+  sst <- sum((y_true - mean(y_true)) ^ 2) 
+  return (1 - ssr/sst)
+}
+pred_1 <- arma.forecast(series = data_subset ,marima=Marima, nstart=90, nstep=1,check=FALSE)
+
+for (i in 1:5) {
+  cat(colnames(data_subset)[i]," : ",r_squared(data_subset[, i],t(pred_1$forecasts)[, i]),'\n')
+}
+
+
+for (i in 1:5) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(data_subset)[i], xlab = "date", main = paste(colnames(data_subset)[i], "Graph"), type = "l",col ="blue")
+  lines(data_subset[,i],co="black")
+}
+
+```
+
+
+### Forcasting
+
+```{r}
+test_1 <- dt_batch_2[, -which(names(dt_batch_2) == "date")]
+test_2 <- dt_batch_3[, -which(names(dt_batch_3) == "date")]
+```
+
+```{r}
+dim(test_1)
+```
+
+```{r}
+dim(test_2)
+```
+
+```{r}
+
+for (col in colnames(test_2)) {
+        quartiles <- quantile(test_2[[col]], probs=c(.25, .75), na.rm = TRUE)  # na.rm = TRUE to handle missing values
+        IQR <- IQR(test_2[[col]], na.rm = TRUE)  
+        Lower <- quartiles[1] - 1.5*IQR
+        Upper <- quartiles[2] + 1.5*IQR 
+        test_2 <- subset(test_2, test_2[[col]] > Lower & test_2[[col]] < Upper)
+        
+    
+        quartiles <- quantile(test_1[[col]], probs=c(.25, .75), na.rm = TRUE)  # na.rm = TRUE to handle missing values
+        IQR <- IQR(test_1[[col]], na.rm = TRUE)  
+        Lower <- quartiles[1] - 1.5*IQR
+        Upper <- quartiles[2] + 1.5*IQR 
+        test_1 <- subset(test_1, test_1[[col]] > Lower & test_1[[col]] < Upper)
+  
+}
+```
+
+
+```{r}
+pred_1 <- arma.forecast(series = t(test_1) ,marima=Marima, nstart=61, nstep=1,check=FALSE)
+```
+
+```{r}
+pred_2 <- arma.forecast(series = t(test_2) ,marima=Marima, nstart=40, nstep=5,check=FALSE)
+```
+
+next, we plot the predicted vs the real date foe each batch.
+
+```{r}
+for (i in 1:8) {
+  cat(colnames(test_1)[i], "-> real")
+  cat(t(pred_1$forecasts)[1:4, i],'\n\t',test_1[1:4,i],'\n')
+}
+
+```
+
+
+```{r}
+par(mfrow=c(2, 2)) 
+
+for (i in 1:8) {
+  plot(t(pred_1$forecasts)[, i], ylab = colnames(test_1)[i], xlab = "date", main = paste(colnames(test_1)[i], "Graph"), type = "l",col ="blue")
+  lines(test_1[,i],co="black")
+}
+
+```
+
+
+```{r}
+
+for (i in 1:8) {
+  plot(t(pred_2$forecasts)[, i], ylab = colnames(test_2)[i], xlab = "date", main = paste(colnames(test_2)[i], "Graph"), type = "l",col ="blue")
+  lines(test_2[, i], col = "black")
+}
+
+```
+
+
+
+## Conclusion
+<p style="font-size:16px">
+  Upon completion of the multivariate model training, it is apparent that the model effectively predicts the basic behaviors of the features within the data While it fails to capture all the spikes and variation exactly, which indicated the existence of additional underlying patterns or complexities that require further investigation and refinement of the modeling approach to ensure the model adequately captures the full spectrum of variability in the data.
+</p>
+
+
+
+
+
+
+
+
+
+
+
+# Calculate residuals by filtering
+Resid <- arma.filter(data_subset, Marima$ar.estimates,
+Marima$ma.estimates)
+for( i in 1:8 ){
+  marima_res <- Marima$residuals[i,]
+  arma_res <- Resid$residuals[i,]
+  marima_res[is.na(marima_res)] <- mean(marima_res,na.rm = TRUE)
+  arma_res[is.na(arma_res)] <- mean(arma_res, na.rm = TRUE)
+  plot(marima_res, arma_res, xlab='marima residuals', ylab='arma.filter residuals', main = colnames(data_subset)[i] )
+}
+
+
+
+
+library(forecast)
+
+for (i in 1:8) {
+  
+  ts_data <- data_subset[colnames(data_subset)[i]]
+  ts_data <- ts(ts_data)  
+  arima_model <- auto.arima(ts_data) 
+  
+  print(paste("Summary of ARIMA model for variable", i))
+  print(summary(arima_model))
+  
+  par(mfrow = c(2, 2)) 
+  
+  plot(arima_model$residuals, main = "Residuals vs Fitted", ylab = "Residuals", xlab = "Fitted Values")
+  hist(arima_model$residuals, main = "Histogram of Residuals", xlab = "Residuals")
+  
+  qqnorm(arima_model$residuals, main = "QQ Plot of Residuals")
+  qqline(arima_model$residuals)
+  
+  acf(arima_model$residuals, main = "ACF of Residuals")
+  
+  shpr <- shapiro.test(arima_model$residuals)
+  print(shpr)
+  cat( "Residuals of variable ",i, " are : ",ifelse(shpr$p>=0.05 && shpr$statistic >= 0.9 , "Normal", "Not-Normal") , "\n")
+  
+}
+
